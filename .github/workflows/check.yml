@@ -36,7 +36,7 @@ jobs:
           BETTER_PASSWORD: ${{ secrets.BETTER_PASSWORD }}
           TEST_ALERT: ${{ inputs.test_alert }}
           START_DATE: "2026-11-10"
-          EARLIEST_START: "19:00"
+          EARLIEST_START: "18:00"
           LATEST_START: "21:00"
           NOTIFY_ONLY_HOURS: "4"
           AUTOBOOK: "true"
