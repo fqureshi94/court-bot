@@ -45,8 +45,9 @@ HEADERS = {
 }
 
 
-def http(method, url, body=None, token=None, timeout=20):
+def http(method, url, body=None, token=None, timeout=20, extra_headers=None):
     headers = dict(HEADERS)
+    headers.update(extra_headers or {})
     if token:
         headers["Authorization"] = f"Bearer {token}"
     data = json.dumps(body).encode() if body is not None else None
@@ -115,15 +116,17 @@ _session = {}
 def login():
     if "token" in _session:
         return _session["token"], _session["user_id"]
-    status, j = http("POST", f"{API}/auth/customer/login",
-                     {"username": BETTER_EMAIL, "password": BETTER_PASSWORD})
-    token = j.get("token") or (j.get("data") or {}).get("token")
+    status, j = http("POST", f"{API}/v1/auth/login",
+                     {"data": {"user_type": "customer",
+                               "username_or_email": BETTER_EMAIL,
+                               "password": BETTER_PASSWORD}},
+                     extra_headers={"Client-Domain-Identifier": "better-admin.org.uk"})
+    d = j.get("data") or {}
+    token = (d.get("auth_tokens") or {}).get("access_token")
     if status != 200 or not token:
-        raise RuntimeError(f"login failed ({status})")
-    status, u = http("GET", f"{API}/auth/user", token=token)
-    user_id = (u.get("data") or {}).get("id")
-    _session.update(token=token, user_id=user_id)
-    return token, user_id
+        raise RuntimeError(f"login failed ({status}): {str(j.get('message') or j)[:150]}")
+    _session.update(token=token, user_id=d.get("id"))
+    return token, d.get("id")
 
 
 def hold_in_basket(slot):
@@ -137,10 +140,14 @@ def hold_in_basket(slot):
                 "apply_benefit": True,
                 "activity_restriction_ids": [],
             }],
-            "membership_user_id": user_id,
+            "membership_user_id": None,
             "selected_user_id": None,
         }
         status, j = http("POST", f"{API}/activities/cart/add", body, token=token)
+        if status == 401:  # token expired - log in again and retry once
+            _session.clear()
+            token, user_id = login()
+            status, j = http("POST", f"{API}/activities/cart/add", body, token=token)
         if status in (200, 201):
             return (court.get("location") or {}).get("name", "a court")
         print(f"  basket add failed for one court ({status}): {str(j)[:200]}")
@@ -222,7 +229,12 @@ def check_once(state):
 
 def main():
     if os.getenv("TEST_ALERT", "").lower() == "true":
-        notify("Court bot test", "If you can read this, alerts are working.",
+        try:
+            login()
+            login_msg = "Better login works, so it can hold courts for you."
+        except Exception as e:
+            login_msg = f"Better login FAILED: {e}"
+        notify("Court bot test", "Alerts are working. " + login_msg,
                SITE, priority="high", tags="white_check_mark")
         return
 
